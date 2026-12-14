@@ -22,6 +22,7 @@ export default function ReportView({
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [selectedTransaction, setSelectedTransaction] = useState<any>(null);
+  const [searchTrxId, setSearchTrxId] = useState('');
   const [stockSort, setStockSort] = useState<'name' | 'stock_asc'>('name');
   const [isDeleting, setIsDeleting] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<any>(null);
@@ -218,6 +219,166 @@ export default function ReportView({
     doc.text('Terima Kasih atas Kunjungan Anda', 40, currentY, { align: 'center' });
 
     doc.save(`struk-${trx.id}.pdf`);
+  };
+
+  const downloadTransactionReportPDF = (trx: any) => {
+    const doc = new jsPDF({
+      orientation: 'portrait',
+      unit: 'mm',
+      format: 'a4',
+    });
+
+    // Header
+    doc.setFillColor(15, 23, 42); // slate-900
+    doc.rect(0, 0, 210, 34, 'F');
+
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text('LAPORAN DETAIL TRANSAKSI', 14, 15);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.setTextColor(148, 163, 184); // slate-400
+    doc.text(`ID Transaksi: ${trx.id}`, 14, 23);
+    doc.text(
+      `Dicetak: ${new Date().toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      })}`,
+      196,
+      23,
+      { align: 'right' }
+    );
+
+    // Transaction Metadata Box
+    doc.setTextColor(15, 23, 42);
+    doc.setFillColor(248, 250, 252); // slate-50
+    doc.setDrawColor(226, 232, 240); // slate-200
+    doc.roundedRect(14, 42, 182, 26, 3, 3, 'FD');
+
+    doc.setFontSize(8);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(100, 116, 139);
+    doc.text('ID TRANSAKSI', 20, 49);
+    doc.text('TANGGAL & WAKTU', 78, 49);
+    doc.text('CUSTOMER', 134, 49);
+
+    doc.setFontSize(10);
+    doc.setTextColor(15, 23, 42);
+    doc.text(String(trx.id || '-'), 20, 55);
+    doc.text(
+      new Date(trx.date).toLocaleString('id-ID', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }),
+      78,
+      55
+    );
+    doc.text(String(trx.customerName || 'Umum'), 134, 55);
+
+    doc.setFontSize(8);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`Metode Pembayaran: `, 20, 63);
+    doc.setTextColor(15, 23, 42);
+    doc.text(String(trx.paymentMethod || 'Cash').toUpperCase(), 52, 63);
+
+    // Items Table
+    const itemRows = (trx.items || []).map((item: any, idx: number) => [
+      String(idx + 1),
+      item.variantName ? `${item.name} (${item.variantName})` : item.name,
+      formatCurrency(item.price || 0),
+      String(item.quantity || 0),
+      formatCurrency(item.subtotal ?? (item.price || 0) * (item.quantity || 0)),
+    ]);
+
+    autoTable(doc, {
+      startY: 76,
+      head: [['No', 'Nama Barang / Varian', 'Harga Satuan', 'Qty', 'Subtotal']],
+      body: itemRows,
+      theme: 'grid',
+      styles: {
+        fontSize: 9,
+        font: 'helvetica',
+        cellPadding: 3.5,
+      },
+      headStyles: {
+        fillColor: [15, 23, 42],
+        textColor: [255, 255, 255],
+        fontStyle: 'bold',
+      },
+      columnStyles: {
+        0: { cellWidth: 12, halign: 'center' },
+        1: { cellWidth: 82 },
+        2: { cellWidth: 34, halign: 'right' },
+        3: { cellWidth: 16, halign: 'center' },
+        4: { cellWidth: 38, halign: 'right' },
+      },
+      margin: { left: 14, right: 14 },
+    });
+
+    let summaryY = (doc as any).lastAutoTable.finalY + 10;
+
+    // Payment Summary
+    const subtotalVal = trx.subtotal ?? trx.total ?? 0;
+    const discountVal = Number(trx.discount || 0);
+    const taxVal = Number(trx.tax || 0);
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    doc.setTextColor(71, 85, 105);
+    doc.text('Subtotal', 130, summaryY);
+    doc.setTextColor(15, 23, 42);
+    doc.setFont('helvetica', 'bold');
+    doc.text(formatCurrency(subtotalVal), 196, summaryY, { align: 'right' });
+    summaryY += 6;
+
+    if (discountVal !== 0) {
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(225, 29, 72);
+      doc.text('Potongan Diskon', 130, summaryY);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`-${formatCurrency(discountVal)}`, 196, summaryY, { align: 'right' });
+      summaryY += 5;
+
+      if (trx.discountReason) {
+        doc.setFont('helvetica', 'italic');
+        doc.setFontSize(8);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`Ket. Diskon: ${trx.discountReason}`, 130, summaryY);
+        summaryY += 6;
+      }
+    }
+
+    if (taxVal > 0) {
+      doc.setFontSize(9);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(71, 85, 105);
+      doc.text('Pajak', 130, summaryY);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(15, 23, 42);
+      doc.text(formatCurrency(taxVal), 196, summaryY, { align: 'right' });
+      summaryY += 6;
+    }
+
+    doc.setDrawColor(203, 213, 225);
+    doc.line(130, summaryY, 196, summaryY);
+    summaryY += 7;
+
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.setTextColor(15, 23, 42);
+    doc.text('TOTAL BAYAR', 130, summaryY);
+    doc.setTextColor(5, 150, 105); // emerald-600
+    doc.text(formatCurrency(trx.total || 0), 196, summaryY, { align: 'right' });
+
+    doc.save(`laporan-transaksi-${trx.id}.pdf`);
   };
 
   const generatePDF = (shouldPrint = false) => {
@@ -574,13 +735,41 @@ export default function ReportView({
             </div>
           </div>
         );
-    case 'sales':
-        const totalSalesVal = filteredTransactions.reduce((acc: number, t: any) => acc + t.total, 0);
+    case 'sales': {
+        const searchedTransactions = filteredTransactions.filter((t: any) => {
+          if (!searchTrxId.trim()) return true;
+          const q = searchTrxId.trim().toLowerCase();
+          return (
+            String(t.id || '').toLowerCase().includes(q) ||
+            String(t.customerName || '').toLowerCase().includes(q)
+          );
+        });
+        const totalSalesVal = searchedTransactions.reduce((acc: number, t: any) => acc + t.total, 0);
         return (
           <div className="flex flex-col h-full">
-            <div className="p-6 bg-slate-50 border-b flex justify-between items-center">
-              <div className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Summary Penjualan</div>
-              <div className="text-xl font-black text-emerald-600">{formatCurrency(totalSalesVal)}</div>
+            <div className="p-6 bg-slate-50 border-b flex flex-col sm:flex-row gap-4 justify-between sm:items-center">
+              <div>
+                <div className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em]">Summary Penjualan</div>
+                <div className="text-xl font-black text-emerald-600 mt-0.5">{formatCurrency(totalSalesVal)}</div>
+              </div>
+              <div className="flex items-center gap-2 bg-white px-3.5 py-2 rounded-2xl border border-slate-200 w-full sm:w-64">
+                <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                <input
+                  type="text"
+                  placeholder="Cari ID Transaksi / Customer..."
+                  className="bg-transparent border-none text-xs font-bold outline-none w-full text-slate-700 placeholder:text-slate-300"
+                  value={searchTrxId}
+                  onChange={(e) => setSearchTrxId(e.target.value)}
+                />
+                {searchTrxId && (
+                  <button
+                    onClick={() => setSearchTrxId('')}
+                    className="text-slate-300 hover:text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
             </div>
             <div className="overflow-auto">
               <table className="w-full text-left">
@@ -595,12 +784,13 @@ export default function ReportView({
                   </tr>
                 </thead>
                 <tbody className="divide-y text-sm font-bold">
-                  {filteredTransactions.map((t: any) => (
+                  {searchedTransactions.map((t: any) => (
                     <tr key={t.id} className="hover:bg-slate-50">
                       <td className="px-6 py-4">
                         <button 
                           onClick={() => setSelectedTransaction(t)}
-                          className="text-blue-600 hover:underline cursor-pointer"
+                          className="text-blue-600 hover:underline cursor-pointer font-black"
+                          title="Klik untuk lihat detail & download laporan"
                         >
                           {t.id}
                         </button>
@@ -614,9 +804,9 @@ export default function ReportView({
                       <td className="px-6 py-4 uppercase text-[10px] tracking-widest">{t.paymentMethod}</td>
                       <td className="px-6 py-4 text-right">
                         <button 
-                          onClick={() => downloadTransactionPDF(t)}
-                          className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all"
-                          title="Download Struk PDF"
+                          onClick={() => downloadTransactionReportPDF(t)}
+                          className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded-xl transition-all cursor-pointer"
+                          title="Download Laporan Transaksi PDF"
                         >
                           <Download className="w-4 h-4" />
                         </button>
@@ -625,10 +815,11 @@ export default function ReportView({
                   ))}
                 </tbody>
               </table>
-              {filteredTransactions.length === 0 && <div className="py-20 text-center text-slate-300 uppercase font-black tracking-widest text-xs">Tidak ada data transaksi</div>}
+              {searchedTransactions.length === 0 && <div className="py-20 text-center text-slate-300 uppercase font-black tracking-widest text-xs">Tidak ada data transaksi</div>}
             </div>
           </div>
         );
+      }
       case 'stock': {
         const stockItems: { id: string; name: string; variantName?: string; stock: number; buyPrice: number; sellPrice: number; category: string }[] = [];
         
@@ -971,22 +1162,44 @@ export default function ReportView({
 
       <AnimatePresence>
         {selectedTransaction && (
-          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-6">
+          <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50 p-4 sm:p-6">
             <motion.div 
               initial={{ scale: 0.9, opacity: 0 }} 
               animate={{ scale: 1, opacity: 1 }} 
               exit={{ scale: 0.9, opacity: 0 }}
-              className="bg-white rounded-[40px] w-full max-w-lg shadow-2xl overflow-hidden"
+              className="bg-white rounded-[36px] sm:rounded-[40px] w-full max-w-lg shadow-2xl overflow-hidden flex flex-col max-h-[90vh]"
             >
-              <div className="p-8 bg-slate-900 text-white flex justify-between items-center">
+              <div className="p-6 sm:p-8 bg-slate-900 text-white flex justify-between items-center shrink-0">
                 <div>
                   <h3 className="font-black uppercase tracking-widest text-sm">Detail Transaksi</h3>
-                  <p className="text-[10px] text-white/40 mt-1 uppercase font-bold">{selectedTransaction.id}</p>
+                  <p className="text-[10px] text-white/50 mt-1 uppercase font-bold">{selectedTransaction.id}</p>
                 </div>
-                <button onClick={() => setSelectedTransaction(null)} className="p-2 hover:bg-white/10 rounded-xl transition-colors"><X className="w-5 h-5" /></button>
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => downloadTransactionReportPDF(selectedTransaction)}
+                    className="p-2.5 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl transition-all active:scale-95 shadow-lg shadow-emerald-950/30 cursor-pointer flex items-center gap-1.5"
+                    title="Download Laporan Transaksi (PDF)"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => downloadTransactionPDF(selectedTransaction)}
+                    className="p-2.5 bg-white/10 hover:bg-white/20 text-white rounded-xl transition-all active:scale-95 cursor-pointer"
+                    title="Download Struk (80mm)"
+                  >
+                    <Printer className="w-4 h-4" />
+                  </button>
+                  <button
+                    onClick={() => setSelectedTransaction(null)}
+                    className="p-2 hover:bg-white/10 rounded-xl transition-colors cursor-pointer"
+                    title="Tutup"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
-              <div className="p-8 space-y-8">
+              <div className="p-6 sm:p-8 space-y-6 overflow-y-auto no-scrollbar">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="p-4 bg-slate-50 rounded-2xl">
                     <div className="flex items-center gap-2 text-slate-400 mb-1">
@@ -1000,7 +1213,19 @@ export default function ReportView({
                       <Calendar className="w-3 h-3" />
                       <span className="text-[8px] font-black uppercase tracking-widest">Waktu</span>
                     </div>
-                    <div className="text-sm font-black text-slate-800">{new Date(selectedTransaction.date).toLocaleDateString()}</div>
+                    <div className="text-sm font-black text-slate-800">
+                      {new Date(selectedTransaction.date).toLocaleDateString('id-ID', {
+                        day: '2-digit',
+                        month: 'short',
+                        year: 'numeric',
+                      })}
+                    </div>
+                    <div className="text-[10px] font-bold text-slate-400">
+                      {new Date(selectedTransaction.date).toLocaleTimeString('id-ID', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
+                    </div>
                   </div>
                 </div>
 
@@ -1010,25 +1235,39 @@ export default function ReportView({
                     {selectedTransaction.items.map((item: any, idx: number) => (
                       <div key={idx} className="flex justify-between items-center bg-slate-50 p-4 rounded-2xl">
                         <div className="flex items-center gap-3">
-                          <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center text-slate-300">
+                          <div className="w-8 h-8 bg-white rounded-lg flex items-center justify-center text-slate-300 shrink-0">
                             <Package className="w-4 h-4" />
                           </div>
                           <div>
                             <div className="text-xs font-black text-slate-800 leading-tight">{item.name}</div>
-                            <div className="text-[9px] text-slate-400 font-bold uppercase">{item.quantity} x {formatCurrency(item.price)}</div>
+                            {item.variantName && (
+                              <div className="text-[9px] text-blue-600 font-black uppercase mt-0.5">{item.variantName}</div>
+                            )}
+                            <div className="text-[9px] text-slate-400 font-bold uppercase mt-0.5">{item.quantity} x {formatCurrency(item.price)}</div>
                           </div>
                         </div>
-                        <div className="text-sm font-black text-slate-800">{formatCurrency(item.price * item.quantity)}</div>
+                        <div className="text-sm font-black text-slate-800">{formatCurrency(item.subtotal ?? item.price * item.quantity)}</div>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                <div className="pt-6 border-t space-y-2">
+                <div className="pt-5 border-t space-y-2">
                    {selectedTransaction.discount > 0 && (
-                     <div className="flex justify-between items-center text-rose-500">
-                       <span className="text-[10px] font-black uppercase tracking-widest">Potongan Diskon</span>
-                       <span className="font-black text-sm">-{formatCurrency(selectedTransaction.discount)}</span>
+                     <div className="space-y-0.5">
+                       <div className="flex justify-between items-center text-rose-500">
+                         <span className="text-[10px] font-black uppercase tracking-widest">Potongan Diskon</span>
+                         <span className="font-black text-sm">-{formatCurrency(selectedTransaction.discount)}</span>
+                       </div>
+                       {selectedTransaction.discountReason && (
+                         <div className="text-[10px] text-slate-400 italic">Ket: {selectedTransaction.discountReason}</div>
+                       )}
+                     </div>
+                   )}
+                   {selectedTransaction.tax > 0 && (
+                     <div className="flex justify-between items-center text-slate-500">
+                       <span className="text-[10px] font-black uppercase tracking-widest">Pajak</span>
+                       <span className="font-black text-sm">{formatCurrency(selectedTransaction.tax)}</span>
                      </div>
                    )}
                    <div className="flex justify-between items-end pt-2">
@@ -1043,21 +1282,30 @@ export default function ReportView({
                    </div>
                 </div>
 
-                 <div className="flex gap-3">
-                   <button 
-                     onClick={() => setShowDeleteConfirm(selectedTransaction)} 
-                     disabled={isDeleting}
-                     className="flex-1 py-4 bg-rose-50 text-rose-500 font-black rounded-2xl uppercase tracking-[0.2em] text-[10px] hover:bg-rose-100 active:scale-95 transition-all disabled:opacity-50"
-                   >
-                     Hapus Transaksi
-                   </button>
-                   <button 
-                     onClick={() => setSelectedTransaction(null)} 
-                     className="flex-1 py-4 bg-slate-900 text-white font-black rounded-2xl shadow-xl shadow-slate-100 uppercase tracking-[0.2em] text-[10px] hover:scale-[1.02] active:scale-95 transition-all"
-                   >
-                     Tutup Detail
-                   </button>
-                 </div>
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
+                  <button
+                    onClick={() => downloadTransactionReportPDF(selectedTransaction)}
+                    className="flex-1 py-4 bg-blue-600 hover:bg-blue-700 text-white font-black rounded-2xl shadow-lg shadow-blue-100 uppercase tracking-[0.15em] text-[10px] active:scale-95 transition-all flex items-center justify-center gap-2 cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                    Download Laporan
+                  </button>
+                  <button 
+                    onClick={() => setShowDeleteConfirm(selectedTransaction)} 
+                    disabled={isDeleting}
+                    className="py-4 px-5 bg-rose-50 text-rose-500 font-black rounded-2xl uppercase tracking-[0.15em] text-[10px] hover:bg-rose-100 active:scale-95 transition-all disabled:opacity-50 cursor-pointer flex items-center justify-center gap-1.5"
+                    title="Hapus Transaksi"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                    <span className="sm:hidden">Hapus</span>
+                  </button>
+                  <button 
+                    onClick={() => setSelectedTransaction(null)} 
+                    className="py-4 px-6 bg-slate-900 text-white font-black rounded-2xl shadow-xl shadow-slate-100 uppercase tracking-[0.15em] text-[10px] hover:bg-slate-800 active:scale-95 transition-all cursor-pointer"
+                  >
+                    Tutup
+                  </button>
+                </div>
               </div>
             </motion.div>
           </div>
