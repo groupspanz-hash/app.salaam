@@ -2,28 +2,18 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Default Deny
+    // Global Safety Net: deny all by default
     match /{document=**} {
       allow read, write: if false;
     }
 
+    // --- Primitive Helpers ---
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function isVerified() {
-      // In many generic Firebase setups, email might not be strictly required/verified unless configured.
-      // But standard is request.auth.token.email_verified == true
-      // We will assume Google SignIn sets this.
-      return request.auth.token.email_verified == true;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    function isValidId(id) {
-      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function isEmailVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
     }
 
     function incoming() {
@@ -34,106 +24,350 @@ service cloud.firestore {
       return resource.data;
     }
 
-    // Validation Helpers
-    function isValidProduct(data, userId) {
-      return data.userId == userId
-        && data.name is string;
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidTransaction(data, userId) {
-      return data.userId == userId
-        && data.items is list;
+    function isValidEmailId(emailId) {
+      return emailId is string && emailId.size() >= 5 && emailId.size() <= 254 && emailId.matches('^[a-z0-9._%+\\-]+@[a-z0-9.\\-]+\\.[a-z]{2,}$');
     }
 
-    function isValidExpense(data, userId) {
-      return data.userId == userId
-        && data.amount is number;
+    function isStoreOwner(ownerUid) {
+      return isEmailVerified() && request.auth.uid == ownerUid;
     }
 
-    function isValidDigitalTopUp(data, userId) {
-      return data.userId == userId
-        && data.amount is number;
+    function isAuthorizedStoreAdmin(ownerUid) {
+      return isEmailVerified() &&
+        request.auth.token.email != null &&
+        exists(/databases/$(database)/documents/adminAccess/$(request.auth.token.email.lower())) &&
+        get(/databases/$(database)/documents/adminAccess/$(request.auth.token.email.lower())).data.ownerUid == ownerUid &&
+        get(/databases/$(database)/documents/adminAccess/$(request.auth.token.email.lower())).data.status == 'active';
     }
 
-    function isValidBankTransfer(data, userId) {
-      return data.userId == userId
-        && data.amount is number;
+    function canAccessStore(ownerUid) {
+      return isStoreOwner(ownerUid) || isAuthorizedStoreAdmin(ownerUid);
     }
 
-    function isValidStockMovement(data, userId) {
-      return data.userId == userId
-        && data.productId is string;
+    function optString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
     }
 
-    function isValidStoreBalance(data, userId) {
-      return data.userId == userId
-        && data.cashBalance is number;
+    function optNumber(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is number);
     }
 
-    function isValidSupplier(data, userId) {
-      return data.userId == userId
-        && data.name is string;
+    function optBool(data, key) {
+      return !(key in data) || data[key] == null || (data[key] is bool);
     }
 
-    function isValidReturnReason(data, userId) {
-      return data.userId == userId
-        && data.label is string;
+    function optMapList(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
     }
 
+    // --- Validation Blueprints ---
+    function isValidAdminAccount(data, emailId) {
+      return data.keys().hasAll(['email', 'name', 'ownerUid', 'ownerEmail', 'role', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'name', 'ownerUid', 'ownerEmail', 'role', 'status', 'note', 'createdAt']) &&
+        data.email is string && data.email == emailId && data.email.size() <= 254 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+        data.ownerEmail is string && data.ownerEmail.size() >= 5 && data.ownerEmail.size() <= 254 &&
+        data.role == 'admin' &&
+        (data.status == 'active' || data.status == 'inactive') &&
+        optString(data, 'note', 200) &&
+        data.createdAt is string && data.createdAt.size() >= 1 && data.createdAt.size() <= 64;
+    }
+
+    function isValidProduct(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'name', 'category', 'buyPrice', 'sellPrice', 'stock']) &&
+        data.keys().hasOnly(['userId', 'code', 'name', 'category', 'buyPrice', 'sellPrice', 'stock', 'minStock', 'hasVariants', 'variants']) &&
+        data.userId is string && data.userId == ownerUid &&
+        optString(data, 'code', 64) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.category is string && data.category.size() <= 100 &&
+        data.buyPrice is number &&
+        data.sellPrice is number &&
+        data.stock is number &&
+        optNumber(data, 'minStock') &&
+        optBool(data, 'hasVariants') &&
+        optMapList(data, 'variants', 100);
+    }
+
+    function isValidTransaction(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'date', 'items', 'subtotal', 'discount', 'tax', 'total', 'paymentMethod']) &&
+        data.keys().hasOnly(['userId', 'date', 'customerName', 'items', 'subtotal', 'discount', 'discountReason', 'tax', 'total', 'paymentMethod']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        optString(data, 'customerName', 120) &&
+        data.items is list && data.items.size() <= 200 && (data.items.size() == 0 || data.items[0] is map) &&
+        data.subtotal is number &&
+        data.discount is number &&
+        optString(data, 'discountReason', 200) &&
+        data.tax is number &&
+        data.total is number &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 50;
+    }
+
+    function isValidExpense(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'date', 'name', 'category', 'amount']) &&
+        data.keys().hasOnly(['userId', 'date', 'name', 'category', 'amount', 'description', 'paymentSource', 'isRestock', 'productId', 'items']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 100 &&
+        data.amount is number &&
+        optString(data, 'description', 500) &&
+        optString(data, 'paymentSource', 32) &&
+        optBool(data, 'isRestock') &&
+        optString(data, 'productId', 128) &&
+        optMapList(data, 'items', 100);
+    }
+
+    function isValidIncome(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'date', 'name', 'category', 'amount']) &&
+        data.keys().hasOnly(['userId', 'date', 'name', 'category', 'amount', 'description', 'paymentSource']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 200 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 100 &&
+        data.amount is number &&
+        optString(data, 'description', 500) &&
+        optString(data, 'paymentSource', 32);
+    }
+
+    function isValidDigitalTopUp(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'date', 'amount', 'platform', 'type']) &&
+        data.keys().hasOnly(['userId', 'date', 'amount', 'platform', 'type', 'paymentSource', 'isSale', 'isAdjustment', 'difference']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        data.amount is number &&
+        data.platform is string && data.platform.size() >= 1 && data.platform.size() <= 120 &&
+        data.type is string && data.type.size() >= 1 && data.type.size() <= 32 &&
+        optString(data, 'paymentSource', 32) &&
+        optBool(data, 'isSale') &&
+        optBool(data, 'isAdjustment') &&
+        optNumber(data, 'difference');
+    }
+
+    function isValidBankTransfer(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'date', 'from', 'to', 'amount']) &&
+        data.keys().hasOnly(['userId', 'date', 'from', 'to', 'amount', 'note', 'recordedBy']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        (data.from == 'cash' || data.from == 'bank') &&
+        (data.to == 'cash' || data.to == 'bank') &&
+        data.amount is number &&
+        optString(data, 'note', 300) &&
+        optString(data, 'recordedBy', 100);
+    }
+
+    function isValidStockMovement(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'productId', 'productName', 'type', 'quantity', 'date']) &&
+        data.keys().hasOnly(['userId', 'productId', 'productName', 'type', 'quantity', 'date', 'description', 'supplierId', 'returnReason', 'variantId', 'variantName', 'userRole']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.productId is string && data.productId.size() >= 1 && data.productId.size() <= 128 &&
+        data.productName is string && data.productName.size() >= 1 && data.productName.size() <= 200 &&
+        (data.type == 'in' || data.type == 'out' || data.type == 'adjustment' || data.type == 'return') &&
+        data.quantity is number &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        optString(data, 'description', 500) &&
+        optString(data, 'supplierId', 128) &&
+        optString(data, 'returnReason', 200) &&
+        optString(data, 'variantId', 128) &&
+        optString(data, 'variantName', 120) &&
+        optString(data, 'userRole', 50);
+    }
+
+    function isValidCashBankHistory(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'type', 'oldBalance', 'newBalance', 'difference', 'date']) &&
+        data.keys().hasOnly(['userId', 'type', 'oldBalance', 'newBalance', 'difference', 'date', 'note']) &&
+        data.userId is string && data.userId == ownerUid &&
+        (data.type == 'cash' || data.type == 'bank') &&
+        data.oldBalance is number &&
+        data.newBalance is number &&
+        data.difference is number &&
+        data.date is string && data.date.size() >= 1 && data.date.size() <= 64 &&
+        optString(data, 'note', 300);
+    }
+
+    function isValidSupplier(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'name']) &&
+        data.keys().hasOnly(['userId', 'name', 'phone', 'address', 'email']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        optString(data, 'phone', 40) &&
+        optString(data, 'address', 300) &&
+        optString(data, 'email', 254);
+    }
+
+    function isValidReturnReason(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'label']) &&
+        data.keys().hasOnly(['userId', 'label']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120;
+    }
+
+    function isValidStoreBalance(data, ownerUid) {
+      return data.keys().hasAll(['userId', 'pulseBalance', 'transferBalance', 'cashBalance', 'bankBalance']) &&
+        data.keys().hasOnly(['userId', 'pulseBalance', 'transferBalance', 'cashBalance', 'bankBalance']) &&
+        data.userId is string && data.userId == ownerUid &&
+        data.pulseBalance is number &&
+        data.transferBalance is number &&
+        data.cashBalance is number &&
+        data.bankBalance is number;
+    }
+
+    // --- Admin Access Registry ---
+    match /adminAccess/{adminEmail} {
+      // Admin can check their own email doc; Owner can get their managed admins
+      allow get: if isEmailVerified() &&
+        isValidEmailId(adminEmail) &&
+        (request.auth.token.email.lower() == adminEmail || (resource != null && existing().ownerUid == request.auth.uid));
+
+      // Only Owner can list their own store admins
+      allow list: if isEmailVerified() && existing().ownerUid == request.auth.uid;
+
+      // Only Owner can register a new admin (cannot register own email or overwrite another owner's admin)
+      allow create: if isEmailVerified() &&
+        isValidEmailId(adminEmail) &&
+        isValidAdminAccount(incoming(), adminEmail) &&
+        incoming().ownerUid == request.auth.uid &&
+        incoming().ownerEmail == request.auth.token.email.lower() &&
+        adminEmail != request.auth.token.email.lower();
+
+      // Only owning Store Owner can update admin name, note, or status
+      allow update: if isEmailVerified() &&
+        isValidEmailId(adminEmail) &&
+        isValidAdminAccount(incoming(), adminEmail) &&
+        existing().ownerUid == request.auth.uid &&
+        incoming().ownerUid == existing().ownerUid &&
+        incoming().email == existing().email &&
+        incoming().role == existing().role &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'status', 'note']);
+
+      // Only owning Store Owner can delete an admin account
+      allow delete: if isEmailVerified() &&
+        isValidEmailId(adminEmail) &&
+        existing().ownerUid == request.auth.uid;
+    }
+
+    // --- Store Operational Data under /users/{userId} ---
     match /users/{userId} {
-      allow read: if isOwner(userId);
-
-      // Allow all sub-collections for the owner
-      match /{allSubcollections=**} {
-        allow read, write: if isOwner(userId);
-      }
-
-      match /suppliers/{supplierId} {
-        allow create: if isOwner(userId) && isValidId(supplierId) && isValidSupplier(incoming(), userId);
-        allow update: if isOwner(userId) && isValidId(supplierId) && isValidSupplier(incoming(), userId)
-          && incoming().userId == existing().userId;
-      }
-
-      match /returnReasons/{reasonId} {
-        allow create: if isOwner(userId) && isValidId(reasonId) && isValidReturnReason(incoming(), userId);
-        allow update: if isOwner(userId) && isValidId(reasonId) && isValidReturnReason(incoming(), userId)
-          && incoming().userId == existing().userId;
-      }
+      allow get: if isValidId(userId) && canAccessStore(userId);
+      allow create, update, delete: if isValidId(userId) && isStoreOwner(userId);
 
       match /products/{productId} {
-        allow create: if isOwner(userId) && isValidId(productId) && isValidProduct(incoming(), userId);
-        allow update: if isOwner(userId) && isValidId(productId) && isValidProduct(incoming(), userId)
-          && incoming().userId == existing().userId;
+        allow get: if isValidId(userId) && isValidId(productId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(productId) && isValidProduct(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(productId) && isValidProduct(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['code', 'name', 'category', 'buyPrice', 'sellPrice', 'stock', 'minStock', 'hasVariants', 'variants', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(productId) && canAccessStore(userId);
       }
-      
+
       match /transactions/{transactionId} {
-        allow create: if isOwner(userId) && isValidId(transactionId) && isValidTransaction(incoming(), userId);
+        allow get: if isValidId(userId) && isValidId(transactionId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(transactionId) && isValidTransaction(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(transactionId) && isValidTransaction(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'customerName', 'items', 'subtotal', 'discount', 'discountReason', 'tax', 'total', 'paymentMethod', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(transactionId) && canAccessStore(userId);
       }
 
       match /expenses/{expenseId} {
-        allow create: if isOwner(userId) && isValidId(expenseId) && isValidExpense(incoming(), userId);
+        allow get: if isValidId(userId) && isValidId(expenseId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(expenseId) && isValidExpense(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(expenseId) && isValidExpense(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'name', 'category', 'amount', 'description', 'paymentSource', 'isRestock', 'productId', 'items', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(expenseId) && canAccessStore(userId);
+      }
+
+      match /incomes/{incomeId} {
+        allow get: if isValidId(userId) && isValidId(incomeId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(incomeId) && isValidIncome(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(incomeId) && isValidIncome(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'name', 'category', 'amount', 'description', 'paymentSource', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(incomeId) && canAccessStore(userId);
       }
 
       match /digitalTopups/{digitalTopupId} {
-        allow create: if isOwner(userId) && isValidId(digitalTopupId) && isValidDigitalTopUp(incoming(), userId);
+        allow get: if isValidId(userId) && isValidId(digitalTopupId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(digitalTopupId) && isValidDigitalTopUp(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(digitalTopupId) && isValidDigitalTopUp(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'amount', 'platform', 'type', 'paymentSource', 'isSale', 'isAdjustment', 'difference', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(digitalTopupId) && canAccessStore(userId);
       }
 
       match /transfers/{transferId} {
-        allow create: if isOwner(userId) && isValidId(transferId) && isValidBankTransfer(incoming(), userId);
+        allow get: if isValidId(userId) && isValidId(transferId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(transferId) && isValidBankTransfer(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(transferId) && isValidBankTransfer(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['date', 'from', 'to', 'amount', 'note', 'recordedBy', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(transferId) && canAccessStore(userId);
       }
 
       match /stockMovements/{stockMovementId} {
-        allow create: if isOwner(userId) && isValidId(stockMovementId) && isValidStockMovement(incoming(), userId);
+        allow get: if isValidId(userId) && isValidId(stockMovementId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(stockMovementId) && isValidStockMovement(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(stockMovementId) && isValidStockMovement(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['productId', 'productName', 'type', 'quantity', 'date', 'description', 'supplierId', 'returnReason', 'variantId', 'variantName', 'userRole', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(stockMovementId) && canAccessStore(userId);
       }
 
       match /cashBankHistory/{historyId} {
-        allow create: if isOwner(userId) && isValidId(historyId);
+        allow get: if isValidId(userId) && isValidId(historyId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(historyId) && isValidCashBankHistory(incoming(), userId) && isStoreOwner(userId);
+        allow update: if isValidId(userId) && isValidId(historyId) && isValidCashBankHistory(incoming(), userId) && isStoreOwner(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['type', 'oldBalance', 'newBalance', 'difference', 'date', 'note', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(historyId) && isStoreOwner(userId);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(userId) && isValidId(supplierId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(supplierId) && isValidSupplier(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(supplierId) && isValidSupplier(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'address', 'email', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(supplierId) && canAccessStore(userId);
+      }
+
+      match /returnReasons/{reasonId} {
+        allow get: if isValidId(userId) && isValidId(reasonId) && canAccessStore(userId);
+        allow list: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidId(reasonId) && isValidReturnReason(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidId(reasonId) && isValidReturnReason(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['label', 'userId']);
+        allow delete: if isValidId(userId) && isValidId(reasonId) && canAccessStore(userId);
       }
 
       match /storeSettings/balances {
-        allow create: if isOwner(userId) && isValidStoreBalance(incoming(), userId);
-        allow update: if isOwner(userId) && isValidStoreBalance(incoming(), userId)
-          && incoming().userId == existing().userId;
+        allow get: if isValidId(userId) && canAccessStore(userId);
+        allow create: if isValidId(userId) && isValidStoreBalance(incoming(), userId) && canAccessStore(userId);
+        allow update: if isValidId(userId) && isValidStoreBalance(incoming(), userId) && canAccessStore(userId) &&
+          incoming().userId == existing().userId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['pulseBalance', 'transferBalance', 'cashBalance', 'bankBalance', 'userId']);
+        allow delete: if isValidId(userId) && isStoreOwner(userId);
       }
     }
   }

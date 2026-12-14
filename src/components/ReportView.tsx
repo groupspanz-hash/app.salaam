@@ -912,7 +912,14 @@ export default function ReportView({
                         {mov.type === 'in' ? `+${mov.quantity}` : `${mov.quantity}`}
                       </td>
                       <td className="px-6 py-4">
-                        <div className="text-xs text-slate-700 font-bold">{mov.description}</div>
+                        <div className="text-xs text-slate-700 font-bold">
+                          {mov.description && mov.description.includes(': ') ? (
+                            <>
+                              <span className="block mb-0.5">{mov.description.split(': ')[0]}</span>
+                              <span className="text-[10px] text-blue-500 font-black uppercase tracking-tight">{mov.description.split(': ')[1]}</span>
+                            </>
+                          ) : mov.description}
+                        </div>
                         {(mov.supplierId || mov.returnReason) && (
                           <div className="text-[9px] text-slate-400 mt-0.5 uppercase tracking-tighter">
                             {mov.type === 'in' ? `Supplier: ${mov.supplierId || 'Umum'}` : `Alasan: ${mov.returnReason || '-'}`}

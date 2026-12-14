@@ -1,34 +1,36 @@
 {
   "entities": {
+    "AdminAccount": {
+      "title": "AdminAccount",
+      "description": "Authorized admin account linked to a store owner via Google email",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 254 },
+        "name": { "type": "string", "maxLength": 100 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "ownerEmail": { "type": "string", "format": "email", "maxLength": 254 },
+        "role": { "type": "string", "enum": ["admin"] },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "note": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email", "name", "ownerUid", "ownerEmail", "role", "status", "createdAt"]
+    },
     "Product": {
       "title": "Product",
       "description": "Inventory product entity",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "code": { "type": "string" },
-        "name": { "type": "string" },
-        "category": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "code": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 100 },
         "buyPrice": { "type": "number" },
         "sellPrice": { "type": "number" },
         "stock": { "type": "number" },
         "minStock": { "type": "number" },
         "hasVariants": { "type": "boolean" },
-        "variants": { 
-          "type": "array",
-          "items": {
-            "type": "object",
-            "properties": {
-              "id": { "type": "string" },
-              "productId": { "type": "string" },
-              "name": { "type": "string" },
-              "buyPrice": { "type": "number" },
-              "sellPrice": { "type": "number" },
-              "stock": { "type": "number" }
-            }
-          }
-        }
+        "variants": { "type": "array" }
       },
       "required": ["userId", "code", "name", "category", "buyPrice", "sellPrice", "stock", "minStock"]
     },
@@ -37,16 +39,16 @@
       "description": "Sales transaction",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "date": { "type": "string" },
-        "customerName": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 120 },
         "items": { "type": "array" },
         "subtotal": { "type": "number" },
         "discount": { "type": "number" },
+        "discountReason": { "type": "string", "maxLength": 200 },
         "tax": { "type": "number" },
         "total": { "type": "number" },
-        "paymentMethod": { "type": "string" }
+        "paymentMethod": { "type": "string", "maxLength": 50 }
       },
       "required": ["userId", "date", "items", "subtotal", "discount", "tax", "total", "paymentMethod"]
     },
@@ -55,13 +57,31 @@
       "description": "Store expense",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "date": { "type": "string" },
-        "name": { "type": "string" },
-        "category": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 100 },
         "amount": { "type": "number" },
-        "description": { "type": "string" }
+        "description": { "type": "string", "maxLength": 500 },
+        "paymentSource": { "type": "string", "maxLength": 32 },
+        "isRestock": { "type": "boolean" },
+        "productId": { "type": "string", "maxLength": 128 },
+        "items": { "type": "array" }
+      },
+      "required": ["userId", "date", "name", "category", "amount"]
+    },
+    "Income": {
+      "title": "Income",
+      "description": "Store manual income record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "maxLength": 100 },
+        "amount": { "type": "number" },
+        "description": { "type": "string", "maxLength": 500 },
+        "paymentSource": { "type": "string", "maxLength": 32 }
       },
       "required": ["userId", "date", "name", "category", "amount"]
     },
@@ -70,27 +90,30 @@
       "description": "Digital top-up record",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "date": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
         "amount": { "type": "number" },
-        "platform": { "type": "string" },
-        "type": { "type": "string" }
+        "platform": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 32 },
+        "paymentSource": { "type": "string", "maxLength": 32 },
+        "isSale": { "type": "boolean" },
+        "isAdjustment": { "type": "boolean" },
+        "difference": { "type": "number" }
       },
       "required": ["userId", "date", "amount", "platform", "type"]
     },
     "BankTransfer": {
       "title": "BankTransfer",
-      "description": "Transfer funds between cash and bank",
+      "description": "Transfer or deposit funds between cash and bank",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "date": { "type": "string" },
-        "from": { "type": "string" },
-        "to": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "date": { "type": "string", "maxLength": 64 },
+        "from": { "type": "string", "enum": ["cash", "bank"] },
+        "to": { "type": "string", "enum": ["cash", "bank"] },
         "amount": { "type": "number" },
-        "note": { "type": "string" }
+        "note": { "type": "string", "maxLength": 300 },
+        "recordedBy": { "type": "string", "maxLength": 100 }
       },
       "required": ["userId", "date", "from", "to", "amount"]
     },
@@ -99,30 +122,46 @@
       "description": "Inventory stock movement",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "productId": { "type": "string" },
-        "productName": { "type": "string" },
-        "type": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 200 },
+        "type": { "type": "string", "enum": ["in", "out", "adjustment", "return"] },
         "quantity": { "type": "number" },
-        "date": { "type": "string" },
-        "description": { "type": "string" },
-        "supplierId": { "type": "string" },
-        "returnReason": { "type": "string" }
+        "date": { "type": "string", "maxLength": 64 },
+        "description": { "type": "string", "maxLength": 500 },
+        "supplierId": { "type": "string", "maxLength": 128 },
+        "returnReason": { "type": "string", "maxLength": 200 },
+        "variantId": { "type": "string", "maxLength": 128 },
+        "variantName": { "type": "string", "maxLength": 120 },
+        "userRole": { "type": "string", "maxLength": 50 }
       },
       "required": ["userId", "productId", "productName", "type", "quantity", "date"]
+    },
+    "CashBankHistory": {
+      "title": "CashBankHistory",
+      "description": "Manual balance adjustment history",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["cash", "bank"] },
+        "oldBalance": { "type": "number" },
+        "newBalance": { "type": "number" },
+        "difference": { "type": "number" },
+        "date": { "type": "string", "maxLength": 64 },
+        "note": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["userId", "type", "oldBalance", "newBalance", "difference", "date"]
     },
     "Supplier": {
       "title": "Supplier",
       "description": "Product supplier",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "name": { "type": "string" },
-        "phone": { "type": "string" },
-        "address": { "type": "string" },
-        "email": { "type": "string" }
+        "userId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 40 },
+        "address": { "type": "string", "maxLength": 300 },
+        "email": { "type": "string", "maxLength": 254 }
       },
       "required": ["userId", "name", "phone", "address"]
     },
@@ -131,9 +170,8 @@
       "description": "Predefined return reasons",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
-        "id": { "type": "string" },
-        "label": { "type": "string" }
+        "userId": { "type": "string", "maxLength": 128 },
+        "label": { "type": "string", "maxLength": 120 }
       },
       "required": ["userId", "label"]
     },
@@ -142,7 +180,7 @@
       "description": "Global store balances",
       "type": "object",
       "properties": {
-        "userId": { "type": "string" },
+        "userId": { "type": "string", "maxLength": 128 },
         "pulseBalance": { "type": "number" },
         "transferBalance": { "type": "number" },
         "cashBalance": { "type": "number" },
@@ -152,41 +190,53 @@
     }
   },
   "firestore": {
+    "/adminAccess/{adminEmail}": {
+      "schema": "AdminAccount",
+      "description": "Authorized admin accounts mapped by lowercase email to their store owner UID"
+    },
     "/users/{userId}/products/{productId}": {
       "schema": "Product",
-      "description": "Inventory products per user"
+      "description": "Inventory products per store owner"
     },
     "/users/{userId}/transactions/{transactionId}": {
       "schema": "Transaction",
-      "description": "Transactions per user"
+      "description": "Transactions per store owner"
     },
     "/users/{userId}/expenses/{expenseId}": {
       "schema": "Expense",
-      "description": "Expenses per user"
+      "description": "Expenses per store owner"
+    },
+    "/users/{userId}/incomes/{incomeId}": {
+      "schema": "Income",
+      "description": "Incomes per store owner"
     },
     "/users/{userId}/digitalTopups/{digitalTopupId}": {
       "schema": "DigitalTopUp",
-      "description": "Digital topups per user"
+      "description": "Digital topups per store owner"
     },
     "/users/{userId}/transfers/{transferId}": {
       "schema": "BankTransfer",
-      "description": "Bank transfers per user"
+      "description": "Bank transfers and deposits per store owner"
     },
     "/users/{userId}/stockMovements/{stockMovementId}": {
       "schema": "StockMovement",
-      "description": "Stock movements per user"
+      "description": "Stock movements per store owner"
+    },
+    "/users/{userId}/cashBankHistory/{historyId}": {
+      "schema": "CashBankHistory",
+      "description": "Cash and bank manual adjustment history per store owner"
     },
     "/users/{userId}/suppliers/{supplierId}": {
       "schema": "Supplier",
-      "description": "Suppliers per user"
+      "description": "Suppliers per store owner"
     },
     "/users/{userId}/returnReasons/{reasonId}": {
       "schema": "ReturnReason",
-      "description": "Return reasons per user"
+      "description": "Return reasons per store owner"
     },
     "/users/{userId}/storeSettings/balances": {
       "schema": "StoreBalance",
-      "description": "Global store balances per user"
+      "description": "Global store balances per store owner"
     }
   }
 }

@@ -10,6 +10,9 @@ import {
   Menu,
   X,
   DollarSign,
+  Users,
+  LogOut,
+  ShieldOff,
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { cn, formatCurrency } from "./lib/utils";
@@ -22,11 +25,12 @@ import {
   BankTransfer,
 } from "./types";
 import { INITIAL_PRODUCTS } from "./constants";
-import { useAuthState } from "react-firebase-hooks/auth";
 import { auth } from "./lib/firebase";
 import {
+  useStoreContext,
   useFirestoreCollection,
   useFirestoreDocument,
+  useOwnerAdmins,
 } from "./lib/firestoreHooks";
 import AuthView from "./components/AuthView";
 
@@ -38,6 +42,7 @@ import PulseView from "./components/PulseView";
 import ExpenseView from "./components/ExpenseView";
 import FinanceView from "./components/FinanceView";
 import ReportView from "./components/ReportView";
+import AdminManagementView from "./components/AdminManagementView";
 
 type View =
   | "dashboard"
@@ -46,64 +51,98 @@ type View =
   | "pulse"
   | "expenses"
   | "finance"
-  | "reports";
+  | "reports"
+  | "admins";
 
 export default function App() {
   const [activeView, setActiveView] = useState<View>("dashboard");
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isProfileMenuOpen, setIsProfileMenuOpen] = useState(false);
-  const [userRole, setUserRole] = useState<"owner" | "admin">(() => {
-    const saved = localStorage.getItem("userRole");
-    return (saved as "owner" | "admin") || "admin";
-  });
+  const [ownerPreviewRole, setOwnerPreviewRole] = useState<"owner" | "admin">("owner");
 
-  const [user, loadingUser] = useAuthState(auth);
+  const {
+    user,
+    loadingAuth: loadingUser,
+    resolvingAccess,
+    storeOwnerUid,
+    accountType,
+    adminProfile,
+  } = useStoreContext();
+
+  // Dedicated admin accounts are strictly locked to 'admin' role.
+  // Store owners can operate as 'owner' or preview 'admin' (Kasir) mode.
+  const userRole: "owner" | "admin" =
+    accountType === "owner" ? ownerPreviewRole : "admin";
+
+  const {
+    admins,
+    loading: loadingAdmins,
+    addAdmin,
+    updateAdmin,
+    deleteAdmin,
+  } = useOwnerAdmins(
+    user?.uid ?? null,
+    user?.email ?? null,
+    accountType === "owner",
+  );
 
   const [products, setProducts, initProducts] = useFirestoreCollection<Product>(
     "products",
     INITIAL_PRODUCTS,
+    storeOwnerUid,
   );
   const [transactions, setTransactions, initTransactions] =
-    useFirestoreCollection<Transaction>("transactions", []);
+    useFirestoreCollection<Transaction>("transactions", [], storeOwnerUid);
   const [expenses, setExpenses, initExpenses] = useFirestoreCollection<Expense>(
     "expenses",
     [],
+    storeOwnerUid,
   );
   const [digitalTopups, setDigitalTopups, initTopups] =
-    useFirestoreCollection<DigitalTopUp>("digitalTopups", []);
+    useFirestoreCollection<DigitalTopUp>("digitalTopups", [], storeOwnerUid);
   const [incomes, setIncomes, initIncomes] = useFirestoreCollection<any>(
     "incomes",
     [],
+    storeOwnerUid,
   );
   const [transfers, setTransfers, initTransfers] =
-    useFirestoreCollection<BankTransfer>("transfers", []);
+    useFirestoreCollection<BankTransfer>("transfers", [], storeOwnerUid);
   const [stockMovements, setStockMovements, initMovements] =
-    useFirestoreCollection<StockMovement>("stockMovements", []);
+    useFirestoreCollection<StockMovement>("stockMovements", [], storeOwnerUid);
   const [cashBankHistory, setCashBankHistory, initHistory] =
-    useFirestoreCollection<any>("cashBankHistory", []);
+    useFirestoreCollection<any>("cashBankHistory", [], storeOwnerUid);
   const [suppliers, setSuppliers, initSuppliers] = useFirestoreCollection<any>(
     "suppliers",
     [],
+    storeOwnerUid,
   );
   const [returnReasons, setReturnReasons, initReasons] =
-    useFirestoreCollection<any>("returnReasons", [
-      { id: "1", label: "Barang Rusak" },
-      { id: "2", label: "Salah Kirim" },
-      { id: "3", label: "Expired" },
-      { id: "4", label: "Tidak Layak Jual" },
-    ]);
+    useFirestoreCollection<any>(
+      "returnReasons",
+      [
+        { id: "1", label: "Barang Rusak" },
+        { id: "2", label: "Salah Kirim" },
+        { id: "3", label: "Expired" },
+        { id: "4", label: "Tidak Layak Jual" },
+      ],
+      storeOwnerUid,
+    );
 
   const [balances, setBalances, initBalances] = useFirestoreDocument<{
     pulseBalance: number;
     transferBalance: number;
     cashBalance: number;
     bankBalance: number;
-  }>("storeSettings/balances", {
-    pulseBalance: 1250000,
-    transferBalance: 500000,
-    cashBalance: 5000000,
-    bankBalance: 10000000,
-  });
+  }>(
+    "storeSettings/balances",
+    {
+      pulseBalance: 1250000,
+      transferBalance: 500000,
+      cashBalance: 5000000,
+      bankBalance: 10000000,
+    },
+    storeOwnerUid,
+  );
 
   const pulseBalance = balances.pulseBalance;
   const setPulseBalance = (val: any) =>
@@ -174,7 +213,12 @@ export default function App() {
     },
     { id: "finance", label: "Keuangan Kas", icon: Wallet, roles: ["owner"] },
     { id: "reports", label: "Laporan", icon: BarChart3, roles: ["owner", "admin"] },
+    { id: "admins", label: "Akun Admin", icon: Users, roles: ["owner"] },
   ].filter((item) => item.roles.includes(userRole));
+
+  const currentViewLabel =
+    sidebarItems.find((item) => item.id === activeView)?.label ||
+    activeView.replace("-", " ");
 
   useEffect(() => {
     const currentItem = sidebarItems.find((item) => item.id === activeView);
@@ -183,22 +227,28 @@ export default function App() {
     }
   }, [userRole, activeView, sidebarItems]);
 
+  const [passError, setPassError] = useState(false);
+
   const handleRoleSwitch = (role: "owner" | "admin") => {
-    if (role === "owner" && userRole === "admin") {
+    if (accountType !== "owner") return;
+    if (role === "owner" && ownerPreviewRole === "admin") {
       setShowPassModal(true);
       setPasswordInput("");
+      setPassError(false);
     } else {
-      setUserRole(role);
+      setOwnerPreviewRole(role);
     }
   };
 
   const confirmPassword = (e: React.FormEvent) => {
     e.preventDefault();
+    if (accountType !== "owner") return;
     if (passwordInput === "001122") {
-      setUserRole("owner");
+      setOwnerPreviewRole("owner");
       setShowPassModal(false);
+      setPassError(false);
     } else {
-      alert("Password salah!");
+      setPassError(true);
     }
   };
 
@@ -275,9 +325,18 @@ export default function App() {
             setCashBalance={setCashBalance}
             bankBalance={bankBalance}
             setBankBalance={setBankBalance}
+            setBalances={setBalances}
             setProducts={setProducts}
             products={products}
             setStockMovements={setStockMovements}
+            transfers={transfers}
+            setTransfers={setTransfers}
+            userRole={userRole}
+            currentUserName={
+              accountType === "admin"
+                ? adminProfile?.name || user?.email || "Admin"
+                : "Owner"
+            }
           />
         );
       case "finance":
@@ -312,6 +371,17 @@ export default function App() {
             setBalances={setBalances}
           />
         );
+      case "admins":
+        return (
+          <AdminManagementView
+            admins={admins}
+            loading={loadingAdmins}
+            ownerEmail={user?.email || ""}
+            onAddAdmin={addAdmin}
+            onUpdateAdmin={updateAdmin}
+            onDeleteAdmin={deleteAdmin}
+          />
+        );
       default:
         return (
           <DashboardView
@@ -328,7 +398,7 @@ export default function App() {
     }
   };
 
-  if (loadingUser) {
+  if (loadingUser || (user && resolvingAccess)) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 font-bold text-slate-400">
         Memuat...
@@ -338,6 +408,33 @@ export default function App() {
 
   if (!user) {
     return <AuthView />;
+  }
+
+  if (accountType === "disabled_admin") {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 p-6">
+        <div className="bg-white p-8 sm:p-10 rounded-[40px] border border-slate-200 shadow-2xl max-w-sm w-full text-center space-y-6">
+          <div className="w-16 h-16 bg-rose-50 border border-rose-100 text-rose-500 rounded-3xl flex items-center justify-center mx-auto">
+            <ShieldOff className="w-8 h-8" />
+          </div>
+          <div className="space-y-2">
+            <h2 className="text-lg font-black text-slate-800 uppercase tracking-tight">
+              Akses Admin Dinonaktifkan
+            </h2>
+            <p className="text-xs text-slate-500 font-medium leading-relaxed">
+              Akun admin <strong className="text-slate-800">{user.email}</strong> saat ini sedang dinonaktifkan oleh
+              Owner toko ({adminProfile?.ownerEmail}). Silakan hubungi Owner untuk mengaktifkan kembali akses Anda.
+            </p>
+          </div>
+          <button
+            onClick={() => auth.signOut()}
+            className="w-full py-4 bg-slate-900 hover:bg-slate-800 text-white font-black rounded-2xl uppercase text-[10px] tracking-[0.2em] active:scale-95 transition-all cursor-pointer"
+          >
+            Keluar / Ganti Akun
+          </button>
+        </div>
+      </div>
+    );
   }
 
   if (
@@ -409,7 +506,7 @@ export default function App() {
           })}
         </nav>
 
-        {isSidebarOpen && (
+        {isSidebarOpen && accountType === "owner" && (
           <div className="p-4 mx-4 mb-2 bg-slate-800/50 rounded-2xl border border-slate-700/50">
             <div className="text-[9px] text-slate-500 uppercase font-black tracking-widest mb-2 px-1 text-center">
               Mode Akses
@@ -441,8 +538,22 @@ export default function App() {
           </div>
         )}
 
+        {isSidebarOpen && accountType === "admin" && (
+          <div className="px-4 py-3 mx-4 mb-2 bg-blue-500/10 rounded-2xl border border-blue-500/20">
+            <div className="text-[8px] text-blue-300 uppercase font-black tracking-widest mb-1">
+              Akun Admin Terhubung
+            </div>
+            <div className="text-xs font-black text-white truncate">
+              {adminProfile?.name || "Admin"}
+            </div>
+            <div className="text-[10px] text-slate-400 truncate">
+              {user.email}
+            </div>
+          </div>
+        )}
+
         {isSidebarOpen && (
-          <div className="p-4 bg-slate-800 m-4 rounded-2xl shadow-inner">
+          <div className="p-4 bg-slate-800 m-4 mb-2 rounded-2xl shadow-inner">
             <div className="text-[10px] text-slate-400 uppercase font-bold tracking-wider mb-1">
               Saldo Toko (Cash)
             </div>
@@ -462,6 +573,17 @@ export default function App() {
             </div>
           </div>
         )}
+
+        <div className="px-4 pb-4 pt-1">
+          <button
+            onClick={() => auth.signOut()}
+            title="Keluar Sistem"
+            className="w-full flex items-center justify-center gap-2 p-2.5 rounded-xl bg-slate-800/70 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 border border-slate-700/50 hover:border-rose-500/30 transition-all text-[10px] font-black uppercase tracking-widest cursor-pointer"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            {isSidebarOpen && <span>Keluar</span>}
+          </button>
+        </div>
 
         <button
           onClick={() => setIsSidebarOpen(!isSidebarOpen)}
@@ -540,36 +662,42 @@ export default function App() {
               <DollarSign className="w-4 h-4 text-white" />
             </div>
             <h1 className="text-base md:text-xl font-black text-slate-800 uppercase tracking-tight">
-              {activeView.replace("-", " ")}
+              {currentViewLabel}
             </h1>
           </div>
 
           <div className="flex items-center gap-3 md:gap-5 text-slate-600">
-            {/* Desktop Role Switcher */}
-            <div className="hidden lg:flex items-center bg-slate-100 p-1 rounded-2xl gap-1">
-              <button
-                onClick={() => handleRoleSwitch("admin")}
-                className={cn(
-                  "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
-                  userRole === "admin"
-                    ? "bg-white text-blue-600 shadow-sm"
-                    : "text-slate-400 hover:text-slate-600",
-                )}
-              >
-                Kasir
-              </button>
-              <button
-                onClick={() => handleRoleSwitch("owner")}
-                className={cn(
-                  "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all",
-                  userRole === "owner"
-                    ? "bg-white text-emerald-600 shadow-sm"
-                    : "text-slate-400 hover:text-slate-600",
-                )}
-              >
-                Owner
-              </button>
-            </div>
+            {/* Desktop Role Switcher (Owner only) */}
+            {accountType === "owner" ? (
+              <div className="hidden lg:flex items-center bg-slate-100 p-1 rounded-2xl gap-1">
+                <button
+                  onClick={() => handleRoleSwitch("admin")}
+                  className={cn(
+                    "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer",
+                    userRole === "admin"
+                      ? "bg-white text-blue-600 shadow-sm"
+                      : "text-slate-400 hover:text-slate-600",
+                  )}
+                >
+                  Kasir
+                </button>
+                <button
+                  onClick={() => handleRoleSwitch("owner")}
+                  className={cn(
+                    "px-4 py-2 rounded-xl text-[10px] font-black uppercase tracking-widest transition-all cursor-pointer",
+                    userRole === "owner"
+                      ? "bg-white text-emerald-600 shadow-sm"
+                      : "text-slate-400 hover:text-slate-600",
+                  )}
+                >
+                  Owner
+                </button>
+              </div>
+            ) : (
+              <div className="hidden lg:flex items-center gap-2 bg-blue-50 text-blue-700 border border-blue-100 px-3.5 py-2 rounded-2xl text-[10px] font-black uppercase tracking-widest">
+                Akun Admin
+              </div>
+            )}
 
             <div className="hidden sm:flex flex-col text-right text-xs">
               <div className="text-slate-400 font-bold uppercase tracking-widest text-[9px]">
@@ -588,8 +716,15 @@ export default function App() {
               className="flex items-center gap-2 md:gap-3 md:border-l border-slate-100 md:pl-6 leading-none cursor-pointer active:scale-95 transition-all"
             >
               <div className="text-right hidden xs:block">
-                <div className="text-sm font-black text-slate-800 uppercase tracking-tighter truncate max-w-[80px]">
-                  {userRole === "owner" ? "Owner" : "Kasir"}
+                <div className="text-sm font-black text-slate-800 uppercase tracking-tighter truncate max-w-[120px]">
+                  {accountType === "admin"
+                    ? adminProfile?.name || "Admin"
+                    : userRole === "owner"
+                      ? "Owner"
+                      : "Kasir"}
+                </div>
+                <div className="text-[9px] font-semibold text-slate-400 truncate max-w-[140px] hidden md:block">
+                  {user.email}
                 </div>
               </div>
               <div
@@ -653,11 +788,13 @@ export default function App() {
                   </div>
                   <div>
                     <div className="font-black text-sm uppercase tracking-tight">
-                      {userRole === "owner"
-                        ? "Owner Account"
-                        : "Admin Terminal"}
+                      {accountType === "admin"
+                        ? adminProfile?.name || "Akun Admin"
+                        : userRole === "owner"
+                          ? "Owner Account"
+                          : "Admin Terminal"}
                     </div>
-                    <div className="text-[9px] text-white/50 font-black uppercase tracking-widest">
+                    <div className="text-[9px] text-white/50 font-bold truncate max-w-[180px]">
                       {user?.email}
                     </div>
                   </div>
@@ -746,36 +883,38 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Role Switcher */}
-                <div className="space-y-4 pt-4 border-t border-slate-100">
-                  <div className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2 px-1 text-center">
-                    Ganti Mode Akses
+                {/* Role Switcher (Owner only) */}
+                {accountType === "owner" && (
+                  <div className="space-y-4 pt-4 border-t border-slate-100">
+                    <div className="text-[10px] font-black text-slate-400 uppercase tracking-[0.2em] mb-2 px-1 text-center">
+                      Ganti Mode Akses
+                    </div>
+                    <div className="flex bg-slate-100 p-1.5 rounded-2xl gap-1.5">
+                      <button
+                        onClick={() => handleRoleSwitch("owner")}
+                        className={cn(
+                          "flex-1 py-3 rounded-xl text-[10px] font-black uppercase transition-all",
+                          userRole === "owner"
+                            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+                            : "text-slate-400",
+                        )}
+                      >
+                        Owner
+                      </button>
+                      <button
+                        onClick={() => handleRoleSwitch("admin")}
+                        className={cn(
+                          "flex-1 py-3 rounded-xl text-[10px] font-black uppercase transition-all",
+                          userRole === "admin"
+                            ? "bg-white text-slate-900 shadow-sm border border-slate-200"
+                            : "text-slate-400",
+                        )}
+                      >
+                        Kasir
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex bg-slate-100 p-1.5 rounded-2xl gap-1.5">
-                    <button
-                      onClick={() => handleRoleSwitch("owner")}
-                      className={cn(
-                        "flex-1 py-3 rounded-xl text-[10px] font-black uppercase transition-all",
-                        userRole === "owner"
-                          ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-                          : "text-slate-400",
-                      )}
-                    >
-                      Owner
-                    </button>
-                    <button
-                      onClick={() => handleRoleSwitch("admin")}
-                      className={cn(
-                        "flex-1 py-3 rounded-xl text-[10px] font-black uppercase transition-all",
-                        userRole === "admin"
-                          ? "bg-white text-slate-900 shadow-sm border border-slate-200"
-                          : "text-slate-400",
-                      )}
-                    >
-                      Kasir
-                    </button>
-                  </div>
-                </div>
+                )}
               </div>
 
               <div className="p-6 bg-slate-50 border-t border-slate-100">
@@ -818,8 +957,16 @@ export default function App() {
                     placeholder="••••••••"
                     className="w-full bg-slate-50 px-6 py-4 rounded-2xl border-2 border-transparent focus:border-emerald-500 outline-none text-center font-black tracking-[0.5em] text-lg transition-all"
                     value={passwordInput}
-                    onChange={(e) => setPasswordInput(e.target.value)}
+                    onChange={(e) => {
+                      setPasswordInput(e.target.value);
+                      setPassError(false);
+                    }}
                   />
+                  {passError && (
+                    <p className="text-xs font-bold text-rose-500">
+                      Password salah! Silakan coba lagi.
+                    </p>
+                  )}
                   <div className="flex gap-3">
                     <button
                       type="button"

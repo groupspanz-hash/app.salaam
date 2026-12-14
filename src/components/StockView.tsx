@@ -154,7 +154,8 @@ export default function StockView({
                }, 0);
                
                if (movementQty > 0) {
-                 logMovement(showModal.id, showModal.name!, 'in', movementQty, `Restock varian dari supplier`, selectedSupplierId);
+                 const detailStr = addedDetails.length > 0 ? `: ${addedDetails.join(', ')}` : '';
+                 logMovement(showModal.id, showModal.name!, 'in', movementQty, `Restock varian dari supplier${detailStr}`, selectedSupplierId);
                  if (actualTotalCost > 0) {
                    const detailStr = addedDetails.join(', ');
                    processExpense(
@@ -167,14 +168,36 @@ export default function StockView({
                }
              } else if (modalMode === 'return') {
                if (movementQty < 0) {
-                 logMovement(showModal.id, showModal.name!, 'return', movementQty, `Retur barang: ${selectedReturnReason}`, undefined, selectedReturnReason);
+                 const returnDetails: string[] = [];
+                 updatedVariants.forEach(v => {
+                   const adjust = variantAdjustments[v.id] || 0;
+                   if (adjust > 0) returnDetails.push(`${v.name} (-${adjust})`);
+                 });
+                 const detailStr = returnDetails.length > 0 ? `: ${returnDetails.join(', ')}` : '';
+                 logMovement(showModal.id, showModal.name!, 'return', movementQty, `Retur barang (${selectedReturnReason})${detailStr}`, undefined, selectedReturnReason);
                }
              } else if (modalMode === 'reduce') {
                if (movementQty < 0) {
-                 logMovement(showModal.id, showModal.name!, 'out', movementQty, `Pengurangan stok varian (Rusak/Manual)`);
+                 const reduceDetails: string[] = [];
+                 updatedVariants.forEach(v => {
+                   const adjust = variantAdjustments[v.id] || 0;
+                   if (adjust > 0) reduceDetails.push(`${v.name} (-${adjust})`);
+                 });
+                 const detailStr = reduceDetails.length > 0 ? `: ${reduceDetails.join(', ')}` : '';
+                 logMovement(showModal.id, showModal.name!, 'out', movementQty, `Pengurangan stok varian (Rusak/Manual)${detailStr}`);
                }
              } else if (movementQty !== 0) {
-               logMovement(showModal.id, showModal.name!, 'adjustment', movementQty, `Penyesuaian stok varian manual`);
+                const adjDetails: string[] = [];
+               const oldVariants = existingProduct.variants || [];
+               updatedVariants.forEach(v => {
+                 const oldV = oldVariants.find((ov: any) => ov.id === v.id);
+                 const diff = v.stock - (oldV ? oldV.stock : 0);
+                 if (diff !== 0) {
+                   adjDetails.push(`${v.name} (${diff > 0 ? '+' : ''}${diff})`);
+                 }
+               });
+               const detailStr = adjDetails.length > 0 ? `: ${adjDetails.join(', ')}` : '';
+               logMovement(showModal.id, showModal.name!, 'adjustment', movementQty, `Penyesuaian stok varian manual${detailStr}`);
              }
           } else {
             if (modalMode === 'adjust') {
@@ -233,7 +256,7 @@ export default function StockView({
        const finalVariants = hasVariants ? updatedVariants.map(v => ({ ...v, productId: newId })) : [];
        
        setProducts((prev: any) => [...prev, { ...productData, id: newId, stock: finalStock, variants: finalVariants }]);
-       logMovement(newId, showModal.name!, 'in', movementQty, `Stok awal barang baru`);
+       logMovement(newId, showModal.name!, 'in', movementQty, restockDetail || `Stok awal barang baru`);
        if (expenseAmount > 0) {
          processExpense(
            showModal.name!, 

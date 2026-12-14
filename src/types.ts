@@ -106,3 +106,16 @@ export interface StoreProfile {
   address: string;
   phone: string;
 }
+
+export interface AdminAccount {
+  id: string;
+  email: string;
+  name: string;
+  ownerUid: string;
+  ownerEmail: string;
+  role: 'admin';
+  status: 'active' | 'inactive';
+  note?: string;
+  createdAt: string;
+}
+
